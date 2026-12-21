@@ -201,7 +201,7 @@ function tmdb_search(string $title, ?int $year, string $apiKey): ?array
 function tmdb_details(PDO $pdo, string $kind, int $id, string $apiKey): ?array
 {
     $cacheKey = 'tmdbd:' . $kind . ':' . $id;
-    $cached = cache_get($pdo, $cacheKey, 7 * 24 * 3600);
+    $cached = tool_cache_get($pdo, $cacheKey, 7 * 24 * 3600);
     if ($cached !== null) {
         return $cached ?: null;
     }
@@ -241,62 +241,11 @@ function tmdb_details(PDO $pdo, string $kind, int $id, string $apiKey): ?array
         'poster' => !empty($data['poster_path']) ? 'https://image.tmdb.org/t/p/w342' . $data['poster_path'] : null,
         'trailer' => $trailer,
     ];
-    cache_put($pdo, $cacheKey, $details);
+    tool_cache_put($pdo, $cacheKey, $details, 7 * 24 * 3600);
     return $details;
 }
 
-/* Cache table (created lazily; lookups still work if creation fails) */
-function cache_table(PDO $pdo): void
-{
-    static $done = false;
-    if ($done) {
-        return;
-    }
-    $done = true;
-    $pdo->exec('CREATE TABLE IF NOT EXISTS rating_cache (
-        cachekey VARCHAR(80) PRIMARY KEY,
-        payload TEXT,
-        fetched BIGINT NOT NULL
-    )');
-}
-
-function cache_get(PDO $pdo, string $key, ?int $fixedTtl = null): ?array
-{
-    try {
-        cache_table($pdo);
-        $stmt = $pdo->prepare('SELECT payload, fetched FROM rating_cache WHERE cachekey = ? LIMIT 1');
-        $stmt->execute([$key]);
-        $row = $stmt->fetch();
-        if (!$row) {
-            return null;
-        }
-        $decoded = json_decode((string) $row['payload'], true);
-        if (!is_array($decoded)) {
-            return null;
-        }
-        /* Resolved titles stay fresh for a week, misses for 6 hours */
-        $ttl = $fixedTtl ?? (!empty($decoded['imdb_id']) ? 7 * 24 * 3600 : 6 * 3600);
-        if ((time() - (int) $row['fetched']) < $ttl) {
-            return $decoded;
-        }
-    } catch (Throwable $e) {
-        // cache unavailable - fall through to a live lookup
-    }
-    return null;
-}
-
-function cache_put(PDO $pdo, string $key, array $payload): void
-{
-    try {
-        cache_table($pdo);
-        $stmt = $pdo->prepare('DELETE FROM rating_cache WHERE cachekey = ?');
-        $stmt->execute([$key]);
-        $stmt = $pdo->prepare('INSERT INTO rating_cache (cachekey, payload, fetched) VALUES (?, ?, ?)');
-        $stmt->execute([$key, json_encode($payload), time()]);
-    } catch (Throwable $e) {
-        // non-fatal
-    }
-}
+/* Cache helpers (tool_cache_*) live in includes/tool-session.inc.php */
 
 /* ------------------------------------------------------------------ */
 
@@ -324,7 +273,7 @@ $cacheKey = ($tmdbKey !== '' ? 't' : '') . ($imdbId !== ''
     ? 'imdb:' . $imdbId
     : 'title:' . md5(mb_strtolower($rawTitle) . '|' . ($year ?? '')));
 
-$result = cache_get($pdo, $cacheKey);
+$result = tool_cache_get($pdo, $cacheKey);
 if ($result === null) {
     $title = clean_title($rawTitle);
 
@@ -415,7 +364,9 @@ if ($result === null) {
         }
     }
 
-    cache_put($pdo, $cacheKey, $response);
+    /* Resolved titles stay fresh for a week, misses for 6 hours */
+    $cacheTtl = !empty($response['imdb_id']) ? 7 * 24 * 3600 : 6 * 3600;
+    tool_cache_put($pdo, $cacheKey, $response, $cacheTtl);
     $result = $response;
 }
 

@@ -34,59 +34,7 @@ function http_get(string $url): ?string
     return (string) $body;
 }
 
-/* Cache table is shared with ratings.php */
-function cache_table(PDO $pdo): void
-{
-    static $done = false;
-    if ($done) {
-        return;
-    }
-    $done = true;
-    $pdo->exec('CREATE TABLE IF NOT EXISTS rating_cache (
-        cachekey VARCHAR(80) PRIMARY KEY,
-        payload TEXT,
-        fetched BIGINT NOT NULL
-    )');
-}
-
-function cache_get(PDO $pdo, string $key): ?array
-{
-    try {
-        cache_table($pdo);
-        $stmt = $pdo->prepare('SELECT payload, fetched FROM rating_cache WHERE cachekey = ? LIMIT 1');
-        $stmt->execute([$key]);
-        $row = $stmt->fetch();
-        if (!$row) {
-            return null;
-        }
-        $decoded = json_decode((string) $row['payload'], true);
-        if (!is_array($decoded)) {
-            return null;
-        }
-        $ttl = (int) ($decoded['_ttl'] ?? 120);
-        if ((time() - (int) $row['fetched']) < $ttl) {
-            unset($decoded['_ttl']);
-            return $decoded;
-        }
-    } catch (Throwable $e) {
-        // cache unavailable - fall through to a live lookup
-    }
-    return null;
-}
-
-function cache_put(PDO $pdo, string $key, array $payload, int $ttl): void
-{
-    try {
-        cache_table($pdo);
-        $payload['_ttl'] = $ttl;
-        $stmt = $pdo->prepare('DELETE FROM rating_cache WHERE cachekey = ?');
-        $stmt->execute([$key]);
-        $stmt = $pdo->prepare('INSERT INTO rating_cache (cachekey, payload, fetched) VALUES (?, ?, ?)');
-        $stmt->execute([$key, json_encode($payload), time()]);
-    } catch (Throwable $e) {
-        // non-fatal
-    }
-}
+/* Cache helpers (tool_cache_*) live in includes/tool-session.inc.php */
 
 /* ------------------------------------------------------------------ */
 
@@ -121,7 +69,7 @@ $maxage = max(0, min(90, $maxage));
 
 /* NZB links embed the API key, so cached results must never be shared across keys */
 $cacheKey = 'nzbgeek:' . md5($apiKey . '|' . mb_strtolower($q) . '|' . $cat . '|' . $limit . '|' . $maxage);
-$cached = cache_get($pdo, $cacheKey);
+$cached = tool_cache_get($pdo, $cacheKey);
 if ($cached !== null) {
     tool_out($cached + ['handler' => $handler, 'cached' => true]);
 }
@@ -179,5 +127,5 @@ foreach ($xml->xpath('//channel/item') ?: [] as $item) {
 }
 
 $response = ['total' => $total, 'items' => $items];
-cache_put($pdo, $cacheKey, $response, 120);
+tool_cache_put($pdo, $cacheKey, $response, 120);
 tool_out($response + ['handler' => $handler]);

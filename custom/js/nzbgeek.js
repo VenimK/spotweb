@@ -65,9 +65,10 @@
                 terms.push(v.trim());
             } else {
                 // "Field:value" counts as a term only for real text fields;
-                // flags like "New:0", "Watch:0", "SpotterID:x" are skipped
+                // flags like "New:0", "Watch:0", "SpotterID:x" and category
+                // codes ("cat:...") are skipped so they never become search terms
                 var field = v.slice(0, v.indexOf(':'));
-                if (/^(titel|title|poster|tag|cat|genre|search|season|episode|ep|year)$/i.test(field)) {
+                if (/^(titel|title|poster|tag|genre|season|episode|ep|year)$/i.test(field)) {
                     terms.push(v.slice(field.length + 1).trim());
                 }
             }
@@ -316,9 +317,6 @@
 
         items.forEach(function (item) {
             var row = el('div', 'sw-geek-row');
-            var dl = el('a', 'sw-geek-dl', 'NZB');
-            dl.href = item.nzb;
-            dl.title = 'Download NZB from NZBGeek';
             var title = el('span', 'sw-geek-title', item.title);
             title.title = item.title;
             var meta = [];
@@ -334,7 +332,14 @@
             if (item.grabs) {
                 meta.push(item.grabs + ' grabs');
             }
-            row.appendChild(dl);
+            /* Only a real http(s) URL becomes a download link, so a
+               javascript:/data: URL could never end up in href */
+            if (/^https?:\/\//i.test(String(item.nzb || ''))) {
+                var dl = el('a', 'sw-geek-dl', 'NZB');
+                dl.href = item.nzb;
+                dl.title = 'Download NZB from NZBGeek';
+                row.appendChild(dl);
+            }
             if (data.handler && item.id) {
                 row.appendChild(sendButton(data.handler, item));
             }
